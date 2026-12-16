@@ -4,6 +4,7 @@
 
 ### Changed
 
+- Aligned CI, security scanning, release packaging and current development guidance with the preferred Go `1.27.5` toolchain; the module minimum remains `1.27.0`.
 - Removed token-root bytes from Keychain subprocess arguments using native macOS writes; macOS release builds now enable CGO.
 - Canonicalized Keychain account identities with read-compatible legacy lookup and authenticated copy migration, preserving legacy accounts used by other runtimes.
 - Made file-backed token-root saves atomic and durable before clearing reconciliation, with isolated failure and migration regressions.

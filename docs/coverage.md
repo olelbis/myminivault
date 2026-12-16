@@ -75,3 +75,26 @@ This final internal run includes the native backend build, injected Keychain
 lifecycle, account identity/migration support, and atomic root persistence.
 Actual native Keychain calls and OS ACLs are not exercised by automated tests.
 Historical measurements above remain unchanged.
+
+On 2026-12-16, workflow alignment to Go **1.27.5** was validated on macOS
+arm64 with the full race/coverage suite:
+
+```bash
+GOTOOLCHAIN=go1.27.5 GOCACHE=/tmp/myminivault-go1275-bot1pkjg/gocache MYMINIVAULT_HOME=/tmp/myminivault-go1275-bot1pkjg/runtime go test -race -count=1 -covermode=atomic -coverprofile=/tmp/myminivault-go1275-bot1pkjg/coverage.out ./...
+```
+
+Internal coverage is **85.4%** (1,275/1,493 statements), above the 80% floor.
+Full repository coverage is **64.5%** (2,428/3,763 statements); `cmd/vault` is
+**52.5%**. The internal figure filters the full profile to
+`github.com/olelbis/myminivault/internal/` and was confirmed with
+`go tool cover -func`. All 35 CLI smoke scenarios passed (459.997 seconds for
+the smoke package); their separately compiled CLI subprocess is uninstrumented.
+Historical measurements above retain their original scope, date and toolchain.
+
+Local actionlint v1.7.12, vet, Staticcheck v0.8.2 built with Go 1.27.5,
+govulncheck v1.11.0 (no vulnerabilities found), 30-second container fuzzing,
+Linux amd64/arm64 non-CGO builds, macOS arm64 CGO build, SBOM JSON generation,
+formatting and diff checks also passed. Logs and profiles are under
+`/tmp/myminivault-go1275-bot1pkjg` (temporary evidence, not durable fixtures).
+During that validation, hosted Actions/CodeQL and installer/attestation steps
+were not executed; no live Keychain access, commit, push, or release was performed.

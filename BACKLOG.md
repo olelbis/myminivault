@@ -9,7 +9,7 @@ This file is the project handoff note. Use it to resume work from a fresh chat o
 - Remote: `origin` -> `https://github.com/olelbis/myminivault.git`
 - Current baseline release: `v0.14.0`
 - Grouped maintenance release: prepared on 2026-10-20 with Go `1.27.2`, including guided `restore`, file hardening, and non-mutating diagnostics. See `CHANGELOG.md` for release notes. Published package results must be checked from the release workflow.
-- Current module requirement: Go `1.27.0`, preferred toolchain `go1.27.3`; workflows and development documentation select Go `1.27.3`.
+- Current module requirement: Go `1.27.0`, preferred toolchain `go1.27.5`; workflows and development documentation select Go `1.27.5`.
 - Staging/scratch area for validation: `/tmp/myminivault-*`
 - Main CLI package: `cmd/vault`
 - Runtime vault files are stored under `~/.myminivault/` by default and ignored by Git.

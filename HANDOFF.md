@@ -11,7 +11,7 @@ only as needed; Git history and `CHANGELOG.md` contain completed work.
 - Upgrade action: run `vault sync-tokens` with the master password to initialize scoped shared state. Existing v3 strings remain usable subject to their grant/expiry/count. Restore and password recovery revoke historical grants. Rotation requires the master password and preserves pending writes first. Recovery preserves readable token state separately in a private archive encrypted with the new password. Restore similarly archives state if the current main cannot be opened; ordinary commands refuse to initialize over orphaned token state. An unreadable token snapshot stops reset before replacement.
 - Keychain lifecycle is covered through an injected macOS store (read-only lookup, explicit migration, missing keys, successful/failed rotation). No live personal Keychain access or OS ACL verification is claimed. The shared root key still exposes all retained read scopes and pending writes; per-token cryptographic isolation requires a separate design. See [token policy](docs/token-sync-policy.md).
 - Validation on 2026-11-17 with Go 1.27.3 (macOS arm64): focused lifecycle/tombstone/Keychain/interruption tests, the full Go suite, full race/coverage run (all 35 CLI smoke scenarios), final focused race checks, `go vet ./...`, Staticcheck v0.8.2, gofmt, documentation links, and `git diff --check` passed. Internal coverage is 85.8% (1,247/1,453 statements), above the 80% floor; see [coverage notes](docs/coverage.md).
-- Workflow: each task branch ends in a PR. The user follows remote CI and handles merge unless explicitly delegated. Current preferred toolchain is Go 1.27.3; module minimum is 1.27.0. Preserve historical coverage and release records.
+- Workflow: each task branch ends in a PR. The user follows remote CI and handles merge unless explicitly delegated. Current preferred toolchain is Go 1.27.5; module minimum is 1.27.0. Preserve historical coverage and release records.
 
 ## Next Task And Instruction
 
@@ -47,10 +47,34 @@ live entry points skip and the runner rejects the personal account. The final
 staged offline race suite, staged/repository vet, Python syntax, gofmt and diff
 checks passed. Evidence is under `/tmp/myminivault-keychain-rfy3wqsu`.
 Expected file-based Keychain API deprecation warnings remain visible.
-No new coverage measurement is claimed. Work is uncommitted on
-`keychain-isolation-preparation`; no commit, push, merge, or release is authorized.
+The probe is preserved in local commit `9ccb0e2` after rebasing onto
+`origin/main` (`518370c`). Local `main` matches that remote commit. No live
+Keychain validation or release has occurred. The user authorized local review
+and a commit of the workflow alignment on `keychain-isolation-preparation` on
+2026-12-16. Push, merge and release remain unauthorized.
 
-Next action in this task: arrange the dedicated account/session with the user,
+Go 1.27.5 workflow alignment completed locally on 2026-12-16: all seven
+CI/security/release Go selections match `go.mod`; current documentation and the
+README badge are aligned. Full race/coverage suite (35 CLI smoke scenarios),
+vet, Staticcheck v0.8.2 built with Go 1.27.5, govulncheck (no vulnerabilities),
+actionlint v1.7.12, 30-second fuzzing, Linux amd64/arm64 builds, native macOS
+arm64 CGO build, SBOM JSON, formatting and diff checks passed. Internal coverage
+is 85.4% (1,275/1,493); see [coverage](docs/coverage.md) and
+[analyzer support review](docs/static-analysis.md). Logs/profiles:
+`/tmp/myminivault-go1275-bot1pkjg`. Hosted Actions/CodeQL and installer uploads
+were not run. Diff review, the seven-version consistency check and actionlint
+passed again before the authorized local commit. The alignment and its current
+documentation are recorded in this commit; no push or release occurred.
+
+Next: review the committed workflow/toolchain alignment and decide whether to
+authorize branch publication and a PR. Do not push or create a release without
+explicit authorization. Relevant files:
+`.github/workflows/{ci,security,release-packages}.yml`, `go.mod`,
+`docs/development.md`, `docs/static-analysis.md`, and `docs/coverage.md`.
+The local checks above have passed; no further code checks are needed unless
+review changes the implementation. Preserve historical validation records.
+
+Deferred Keychain action: arrange the dedicated account/session with the user,
 prepare from project source in that account, review the generated patch/manifest,
 then run automatic and interactive phases and record actual outcomes, including
 cleanup failures. Never use personal Keychains, runtime vaults, or credentials.
@@ -65,7 +89,7 @@ CGO compilation, offline Go tests/race, repository/staged vet, gofmt and diff
 checks. If production behavior changes, also run full/focused/race tests and
 internal coverage >=80%.
 
-> Project: myminivault. Working directory: <absolute path to the myminivault checkout; resolve before starting>. Read AGENTS.md, HANDOFF.md, the immediate BACKLOG.md section and docs/keychain-isolated-validation.md. The expanded probe is verified offline; complete live automatic and prompt validation only after the dedicated myminivault-test account owns the active macOS graphical session. Prepare a fresh stage in that account, review its patch/manifest, and preserve actual result/cleanup logs. Never access personal Keychains or runtime vaults. Do not commit, push, merge, or release without authorization.
+> Project: myminivault. Working directory: <absolute path to the myminivault checkout; resolve before starting>. Read AGENTS.md and HANDOFF.md; review the locally committed Go 1.27.5 workflow alignment and validation, then propose whether to publish the branch and open a PR. Do not push, merge, or release without authorization. Keep live Keychain validation confined to a dedicated test account.
 
 ## Sources Of Truth
 
