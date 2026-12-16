@@ -1,0 +1,437 @@
+//go:build darwin && cgo
+
+package keychain
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func requireLive(t *testing.T) {
+	t.Helper()
+	if os.Getenv("MYMINIVAULT_LIVE_KEYCHAIN_TEST") != "dedicated-account-only" {
+		t.Skip("live Keychain access disabled")
+	}
+	if err := authorizeNative(isolatedPath); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func mustControl(t *testing.T, op int, path, account string) {
+	t.Helper()
+	if _, _, err := nativeControl(op, path, account); err != nil {
+		t.Fatalf("control %d: %v", op, err)
+	}
+}
+
+func fixture(t *testing.T, paths ...string) {
+	t.Helper()
+	requireLive(t)
+	if err := nativeUI(false); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range paths {
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Fatalf("refusing existing Keychain: %s", path)
+		}
+		mustControl(t, 0, path, "")
+		t.Cleanup(func() {
+			_ = nativeUI(false)
+			if _, _, err := nativeControl(1, path, ""); err != nil {
+				t.Errorf("cleanup unlock %s: %v", path, err)
+			}
+			if _, _, err := nativeControl(3, path, ""); err != nil {
+				t.Errorf("cleanup delete %s: %v", path, err)
+			}
+			if _, err := os.Lstat(path); !os.IsNotExist(err) {
+				t.Errorf("cleanup left Keychain at %s", path)
+			}
+		})
+		mustControl(t, 1, path, "")
+	}
+}
+
+func checkRoot(t *testing.T, path, account string, allowed ...byte) {
+	t.Helper()
+	got, err := nativeRead(path, account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range allowed {
+		if bytes.Equal(got, bytes.Repeat([]byte{value}, 32)) {
+			return
+		}
+	}
+	t.Fatal("readback was not a complete submitted fake root")
+}
+
+func accessError(err error) bool {
+	var status statusError
+	return errors.As(err, &status) && (status == -25308 || status == -25293 || status == -128)
+}
+
+func TestProbeGuardWithoutOptIn(t *testing.T) {
+	t.Setenv("MYMINIVAULT_LIVE_KEYCHAIN_TEST", "")
+	if err := authorizeNative(isolatedPath); err == nil {
+		t.Fatal("missing opt-in accepted")
+	}
+	if err := nativeSave(isolatedPath, "guard", 1); err == nil {
+		t.Fatal("unguarded writer")
+	}
+	if _, _, err := nativeControl(0, isolatedPath, ""); err == nil {
+		t.Fatal("unguarded provisioning")
+	}
+}
+
+func TestIsolatedNative(t *testing.T) {
+	requireLive(t)
+	t.Run("Lifecycle", func(t *testing.T) {
+		fixture(t, isolatedPath)
+		const account = "lifecycle"
+		if _, err := nativeRead(isolatedPath, account); err != statusError(-25300) {
+			t.Fatalf("missing read: %v", err)
+		}
+		if _, _, err := nativeControl(6, isolatedPath, account); err != statusError(-25300) {
+			t.Fatalf("missing delete: %v", err)
+		}
+		for _, value := range []byte{0x11, 0x22} {
+			if err := nativeSave(isolatedPath, account, value); err != nil {
+				t.Fatal(err)
+			}
+			checkRoot(t, isolatedPath, account, value)
+		}
+		mustControl(t, 6, isolatedPath, account)
+		if _, err := nativeRead(isolatedPath, account); err != statusError(-25300) {
+			t.Fatalf("deleted read: %v", err)
+		}
+	})
+	t.Run("CrossKeychain", func(t *testing.T) {
+		fixture(t, isolatedPath, decoyPath)
+		const account = "same-service-and-account"
+		if err := nativeSave(decoyPath, account, 0x33); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := nativeRead(isolatedPath, account); err != statusError(-25300) {
+			t.Fatalf("cross-Keychain lookup: %v", err)
+		}
+		for _, value := range []byte{0x44, 0x55} {
+			if err := nativeSave(isolatedPath, account, value); err != nil {
+				t.Fatal(err)
+			}
+			checkRoot(t, isolatedPath, account, value)
+			checkRoot(t, decoyPath, account, 0x33)
+		}
+		mustControl(t, 6, isolatedPath, account)
+		checkRoot(t, decoyPath, account, 0x33)
+		if err := nativeSave(missingPath, account, 0x66); err == nil {
+			t.Fatal("missing target write succeeded")
+		}
+		checkRoot(t, decoyPath, account, 0x33)
+		if _, err := os.Lstat(missingPath); !os.IsNotExist(err) {
+			t.Fatal("missing target was implicitly created")
+		}
+	})
+	t.Run("LockedNoUI", func(t *testing.T) {
+		fixture(t, isolatedPath)
+		const account = "locked"
+		if err := nativeSave(isolatedPath, account, 0x11); err != nil {
+			t.Fatal(err)
+		}
+		mustControl(t, 2, isolatedPath, "")
+		_, unlocked, err := nativeControl(4, isolatedPath, "")
+		if err != nil || unlocked != 0 {
+			t.Fatal("fixture did not lock")
+		}
+		if _, err := nativeRead(isolatedPath, account); !accessError(err) {
+			t.Fatalf("locked read expected access failure: %v", err)
+		} else {
+			t.Logf("read: %v", err)
+		}
+		if err := nativeSave(isolatedPath, account, 0x22); err == nil {
+			t.Fatal("locked update succeeded")
+		} else {
+			t.Logf("write: %v", err)
+		}
+		// A file-based Keychain may permit deletion while locked; record the result,
+		// then verify the resulting state after unlock rather than invent a policy.
+		_, _, deleteErr := nativeControl(6, isolatedPath, account)
+		t.Logf("locked delete result: %v", deleteErr)
+		if deleteErr != nil && !accessError(deleteErr) {
+			t.Fatalf("unexpected delete failure: %v", deleteErr)
+		}
+		mustControl(t, 1, isolatedPath, "")
+		if deleteErr == nil {
+			if _, err := nativeRead(isolatedPath, account); err != statusError(-25300) {
+				t.Fatalf("delete result/state mismatch: %v", err)
+			}
+		} else {
+			checkRoot(t, isolatedPath, account, 0x11)
+		}
+		if err := nativeSave(isolatedPath, account, 0x22); err != nil {
+			t.Fatal(err)
+		}
+		checkRoot(t, isolatedPath, account, 0x22)
+	})
+	t.Run("Concurrent", func(t *testing.T) {
+		fixture(t, isolatedPath)
+		for _, account := range []string{"concurrent-create", "concurrent-update"} {
+			if account == "concurrent-update" {
+				if err := nativeSave(isolatedPath, account, 0x11); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var wg sync.WaitGroup
+			outcomes := make(chan error, 8)
+			for i := 0; i < 8; i++ {
+				wg.Add(1)
+				go func(i int) { defer wg.Done(); outcomes <- nativeSave(isolatedPath, account, byte(0x40+i)) }(i)
+			}
+			wg.Wait()
+			close(outcomes)
+			successes := 0
+			for err := range outcomes {
+				if err == nil {
+					successes++
+				} else if !strings.Contains(err.Error(), "OSStatus -25299") {
+					t.Errorf("unexpected concurrent outcome: %v", err)
+				}
+			}
+			if successes == 0 {
+				t.Fatal("no concurrent writer succeeded")
+			}
+			t.Logf("%s: %d successful writers, %d duplicate-item races", account, successes, 8-successes)
+			checkRoot(t, isolatedPath, account, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47)
+		}
+	})
+	t.Run("InterruptedWriter", func(t *testing.T) {
+		fixture(t, isolatedPath)
+		for _, delay := range []time.Duration{0, time.Millisecond, 10 * time.Millisecond} {
+			if err := nativeSave(isolatedPath, "interrupt", 0x11); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestProbeChild$", "-test.v")
+			cmd.Env = append(os.Environ(), "MYMINIVAULT_PROBE_CHILD=interrupt")
+			stdout, err := cmd.StdoutPipe()
+			if err != nil {
+				cancel()
+				t.Fatal(err)
+			}
+			stdin, err := cmd.StdinPipe()
+			if err != nil {
+				cancel()
+				t.Fatal(err)
+			}
+			if err := cmd.Start(); err != nil {
+				cancel()
+				t.Fatal(err)
+			}
+			ready := false
+			scan := bufio.NewScanner(stdout)
+			for scan.Scan() {
+				if scan.Text() == "READY" {
+					ready = true
+					break
+				}
+			}
+			if !ready {
+				_ = cmd.Process.Kill()
+				_ = cmd.Wait()
+				cancel()
+				t.Fatal("child did not reach write boundary")
+			}
+			_, writeErr := io.WriteString(stdin, "go\n")
+			_ = stdin.Close()
+			if writeErr != nil {
+				_ = cmd.Process.Kill()
+				_ = cmd.Wait()
+				cancel()
+				t.Fatal(writeErr)
+			}
+			if delay > 0 {
+				time.Sleep(delay)
+			}
+			killErr := cmd.Process.Kill()
+			waitErr := cmd.Wait()
+			timedOut := ctx.Err()
+			cancel()
+			if timedOut != nil {
+				t.Fatal("writer timed out")
+			}
+			t.Logf("write boundary delay=%s kill=%v wait=%v", delay, killErr, waitErr)
+			checkRoot(t, isolatedPath, "interrupt", 0x11, 0x22)
+		}
+		// This is a process-boundary experiment, not proof of in-flight kill timing
+		// or power-loss durability inside securityd.
+	})
+	t.Run("DefaultACLAndDistinctCaller", func(t *testing.T) {
+		fixture(t, isolatedPath)
+		if err := nativeSave(isolatedPath, "acl", 0x11); err != nil {
+			t.Fatal(err)
+		}
+		summary, unrestricted, err := nativeControl(7, isolatedPath, "acl")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Log(string(summary))
+		if unrestricted != 0 {
+			t.Fatal("default decrypt ACL permits unrestricted apps")
+		}
+		checkRoot(t, isolatedPath, "acl", 0x11)
+		output, err := helperRead(false)
+		t.Logf("distinct-caller no-UI result: %s", output)
+		if err == nil || !strings.Contains(string(output), "ACCESS_DENIED") {
+			t.Fatalf("distinct helper not denied by ACL: %v", err)
+		}
+		checkRoot(t, isolatedPath, "acl", 0x11)
+	})
+}
+
+func helperRead(interactive bool) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	mode := "read-no-ui"
+	if interactive {
+		mode = "read-ui"
+	}
+	cmd := exec.CommandContext(ctx, filepath.Join(filepath.Dir(isolatedPath), "acl-helper.test"), "-test.run=^TestProbeChild$", "-test.v")
+	cmd.Env = append(os.Environ(), "MYMINIVAULT_PROBE_CHILD="+mode)
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		return out, ctx.Err()
+	}
+	return out, err
+}
+
+func TestProbeChild(t *testing.T) {
+	mode := os.Getenv("MYMINIVAULT_PROBE_CHILD")
+	if mode == "" {
+		t.Skip("child entry disabled")
+	}
+	requireLive(t)
+	if mode != "interrupt" && helperIdentity != "distinct-acl-helper" {
+		t.Fatal("ACL child identity mismatch")
+	}
+	if err := nativeUI(mode == "read-ui"); err != nil {
+		t.Fatal(err)
+	}
+	switch mode {
+	case "read-no-ui", "read-ui":
+		got, err := nativeRead(isolatedPath, "acl")
+		if err != nil {
+			if accessError(err) {
+				t.Fatalf("ACCESS_DENIED %v", err)
+			}
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, bytes.Repeat([]byte{0x11}, 32)) {
+			t.Fatal("invalid helper readback")
+		}
+		fmt.Println("READ_OK")
+	case "interrupt":
+		fmt.Println("READY")
+		if _, err := bufio.NewReader(os.Stdin).ReadString('\n'); err != nil {
+			t.Fatal(err)
+		}
+		if err := nativeSave(isolatedPath, "interrupt", 0x22); err != nil {
+			t.Fatal(err)
+		}
+	default:
+		t.Fatal("unsupported child operation")
+	}
+}
+
+func TestIsolatedNativePrompts(t *testing.T) {
+	requireLive(t)
+	if os.Getenv("MYMINIVAULT_KEYCHAIN_PROMPTS") != "manual" {
+		t.Skip("manual prompt phase disabled")
+	}
+	fixture(t, isolatedPath)
+	if err := nativeSave(isolatedPath, "acl", 0x11); err != nil {
+		t.Fatal(err)
+	}
+	mustControl(t, 2, isolatedPath, "")
+	if err := nativeUI(true); err != nil {
+		t.Fatal(err)
+	}
+	t.Log("ACTION: Cancel the unlock prompt for sandbox.keychain-db")
+	if err := nativeSave(isolatedPath, "acl", 0x22); err == nil {
+		t.Fatal("cancellation did not fail the write")
+	} else {
+		t.Logf("cancelled unlock: %v", err)
+	}
+	if err := nativeUI(false); err != nil {
+		t.Fatal(err)
+	}
+	mustControl(t, 1, isolatedPath, "")
+	checkRoot(t, isolatedPath, "acl", 0x11)
+	t.Log("ACTION: Deny the distinct helper read prompt for the disposable acl item")
+	output, err := helperRead(true)
+	t.Log(string(output))
+	if err == nil || !strings.Contains(string(output), "ACCESS_DENIED") {
+		t.Fatalf("denial not observed: %v", err)
+	}
+	t.Log("ACTION: Allow once (never Always Allow) the distinct helper read")
+	output, err = helperRead(true)
+	t.Log(string(output))
+	if err != nil || !strings.Contains(string(output), "READ_OK") {
+		t.Fatalf("allow-once failed: %v", err)
+	}
+	t.Log("ACTION: Deny again; Allow once must not permanently trust the helper")
+	output, err = helperRead(true)
+	t.Log(string(output))
+	if err == nil || !strings.Contains(string(output), "ACCESS_DENIED") {
+		t.Fatalf("allow-once persistence unexpected: %v", err)
+	}
+	// Compatibility subprocesses have their own UI/trust identity. These calls
+	// intentionally run only in the interactive phase with an explicit path.
+	t.Log("ACTION: Allow once any security read prompt for this disposable item")
+	store := Store{Run: func(name string, args ...string) ([]byte, error) {
+		if name != "security" || len(args) == 0 || (args[0] != "find-generic-password" && args[0] != "delete-generic-password") {
+			return nil, errors.New("unapproved compatibility command")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cancel()
+		return exec.CommandContext(ctx, "/usr/bin/security", append(args, isolatedPath)...).CombinedOutput()
+	}}
+	got, err := store.LoadTokenKey("acl")
+	if err != nil || !bytes.Equal(got, bytes.Repeat([]byte{0x11}, 32)) {
+		t.Fatal("compatibility read failed")
+	}
+	if err := store.DeleteTokenKey("acl"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.LoadTokenKey("acl"); err != ErrNotFound {
+		t.Fatalf("compatibility missing read: %v", err)
+	}
+}
+
+func TestProbeRecovery(t *testing.T) {
+	requireLive(t)
+	if err := nativeUI(false); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{isolatedPath, decoyPath} {
+		if _, err := os.Lstat(path); os.IsNotExist(err) {
+			continue
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		mustControl(t, 1, path, "")
+		mustControl(t, 3, path, "")
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Fatalf("cleanup left %s", path)
+		}
+	}
+}

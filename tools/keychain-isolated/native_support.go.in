@@ -1,0 +1,223 @@
+//go:build darwin && cgo
+
+package keychain
+
+/*
+#cgo LDFLAGS: -framework Security -framework CoreFoundation
+#include <Security/Security.h>
+#include <stdlib.h>
+#include <string.h>
+
+static OSStatus probeControl(int op, const char *path, const char *account, unsigned char *out, long *size) {
+ SecKeychainRef kc = NULL;
+ OSStatus status;
+ const char *password = "myminivault-public-test-only";
+ if (op == 0) {
+  status = SecKeychainCreate(path, (UInt32)strlen(password), password, false, NULL, &kc);
+  if (kc) CFRelease(kc);
+  return status;
+ }
+ status = SecKeychainOpen(path, &kc);
+ if (status) return status;
+ if (op == 1) status = SecKeychainUnlock(kc, (UInt32)strlen(password), password, true);
+ else if (op == 2) status = SecKeychainLock(kc);
+ else if (op == 3) status = SecKeychainDelete(kc);
+ else if (op == 4) {
+  SecKeychainStatus flags = 0;
+  status = SecKeychainGetStatus(kc, &flags);
+  *size = (flags & kSecUnlockStateStatus) != 0;
+ } else {
+  const void *kcs[] = {kc};
+  CFArrayRef search = CFArrayCreate(NULL, kcs, 1, &kCFTypeArrayCallBacks);
+  CFStringRef a = CFStringCreateWithCString(NULL, account, kCFStringEncodingUTF8);
+  if (!a || !search) { if (a) CFRelease(a); if (search) CFRelease(search); CFRelease(kc); return errSecAllocate; }
+  const void *keys[] = {kSecClass, kSecAttrService, kSecAttrAccount, kSecMatchSearchList};
+  const void *values[] = {kSecClassGenericPassword, CFSTR("myminivault"), a, search};
+  CFMutableDictionaryRef q = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+  for (int i=0; i<4; i++) CFDictionarySetValue(q, keys[i], values[i]);
+  if (op == 5) {
+   CFDictionarySetValue(q, kSecReturnData, kCFBooleanTrue);
+   CFTypeRef result = NULL;
+   status = SecItemCopyMatching(q, &result);
+   if (!status) {
+    CFIndex length = CFDataGetLength((CFDataRef)result);
+    if (length > *size) status = errSecParam;
+    else { memcpy(out, CFDataGetBytePtr((CFDataRef)result), length); *size = length; }
+   }
+   if (result) CFRelease(result);
+  } else if (op == 6) status = SecItemDelete(q);
+  else if (op == 7) {
+   CFDictionarySetValue(q, kSecReturnRef, kCFBooleanTrue);
+   CFTypeRef result = NULL;
+   status = SecItemCopyMatching(q, &result);
+   if (!status) {
+    SecAccessRef access = NULL;
+    status = SecKeychainItemCopyAccess((SecKeychainItemRef)result, &access);
+    if (!status) {
+     CFArrayRef acls = NULL;
+     status = SecAccessCopyACLList(access, &acls);
+     if (!status) {
+      // Only counts/flags for decrypt ACLs; never log app identities or values.
+      long counts[5] = {CFArrayGetCount(acls), 0, 0, 0, 0};
+      for (CFIndex i=0; i<CFArrayGetCount(acls) && !status; i++) {
+       SecACLRef acl = (SecACLRef)CFArrayGetValueAtIndex(acls, i);
+       CFArrayRef tags = SecACLCopyAuthorizations(acl);
+       if (!tags) { status = errSecParam; break; }
+       Boolean decrypt = CFArrayContainsValue(tags, CFRangeMake(0, CFArrayGetCount(tags)), kSecACLAuthorizationDecrypt);
+       CFRelease(tags);
+       if (!decrypt) continue;
+       CFArrayRef apps = NULL; CFStringRef description = NULL; SecKeychainPromptSelector prompt = 0;
+       status = SecACLCopyContents(acl, &apps, &description, &prompt);
+       if (!status) { counts[1]++; if (!apps) counts[2]++; else counts[3] += CFArrayGetCount(apps); counts[4] |= prompt; }
+       if (apps) CFRelease(apps);
+       if (description) CFRelease(description);
+      }
+      if (!status && counts[1] == 0) status = errSecParam;
+      if (!status) { memcpy(out, counts, sizeof(counts)); *size = sizeof(counts); }
+      CFRelease(acls);
+     }
+     CFRelease(access);
+    }
+    CFRelease(result);
+   }
+  } else status = errSecParam;
+  CFRelease(q); CFRelease(a); CFRelease(search);
+ }
+ CFRelease(kc);
+ return status;
+}
+*/
+import "C"
+
+import (
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"os"
+	"os/user"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"unsafe"
+)
+
+var helperIdentity = "primary"
+
+type statusError int
+
+func (s statusError) Error() string { return fmt.Sprintf("OSStatus %d", int(s)) }
+
+// Every bridge call, including child operations, repeats the authorization check.
+func authorizeNative(path string) error {
+	if os.Getenv("MYMINIVAULT_LIVE_KEYCHAIN_TEST") != "dedicated-account-only" {
+		return errors.New("live Keychain access disabled")
+	}
+	u, err := user.Current()
+	if err != nil || u.Username != "myminivault-test" || os.Getuid() != os.Geteuid() || os.Getuid() == 0 {
+		return errors.New("requires unprivileged dedicated myminivault-test account")
+	}
+	console, err := os.Stat("/dev/console")
+	if err != nil {
+		return errors.New("cannot verify graphical session owner")
+	}
+	owner, ok := console.Sys().(*syscall.Stat_t)
+	if !ok || owner.Uid != uint32(os.Getuid()) {
+		return errors.New("dedicated account must own the active graphical session")
+	}
+	if path != isolatedPath && path != decoyPath && path != missingPath {
+		return errors.New("path outside compiled scope")
+	}
+	parent := filepath.Dir(path)
+	if !strings.HasPrefix(parent, "/tmp/myminivault-keychain-") {
+		return errors.New("invalid stage path")
+	}
+	st, err := os.Lstat(parent)
+	if err != nil || !st.IsDir() || st.Mode().Perm() != 0700 {
+		return errors.New("stage must be a private directory")
+	}
+	stat, ok := st.Sys().(*syscall.Stat_t)
+	if !ok || stat.Uid != uint32(os.Getuid()) {
+		return errors.New("stage belongs to another account")
+	}
+	real, err := filepath.EvalSymlinks(parent)
+	if err != nil || real != filepath.Join("/private/tmp", filepath.Base(parent)) {
+		return errors.New("stage alias rejected")
+	}
+	st, err = os.Lstat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if !st.Mode().IsRegular() {
+		return errors.New("Keychain must be a regular non-symlink file")
+	}
+	stat, ok = st.Sys().(*syscall.Stat_t)
+	if !ok || stat.Uid != uint32(os.Getuid()) {
+		return errors.New("Keychain belongs to another account")
+	}
+	return nil
+}
+
+func nativeUI(allow bool) error {
+	if err := authorizeNative(isolatedPath); err != nil {
+		return err
+	}
+	flag := C.Boolean(0)
+	if allow {
+		flag = 1
+	}
+	if code := C.SecKeychainSetUserInteractionAllowed(flag); code != 0 {
+		return statusError(code)
+	}
+	return nil
+}
+
+func nativeControl(op int, path, account string) ([]byte, int, error) {
+	if err := authorizeNative(path); err != nil {
+		return nil, 0, err
+	}
+	if strings.ContainsRune(account, 0) {
+		return nil, 0, errors.New("invalid account")
+	}
+	p, a := C.CString(path), C.CString(account)
+	defer C.free(unsafe.Pointer(p))
+	defer C.free(unsafe.Pointer(a))
+	out := make([]byte, 128)
+	size := C.long(len(out))
+	code := C.probeControl(C.int(op), p, a, (*C.uchar)(unsafe.Pointer(&out[0])), &size)
+	if code != 0 {
+		return nil, 0, statusError(code)
+	}
+	if op == 4 {
+		return nil, int(size), nil
+	}
+	if op == 7 {
+		values := unsafe.Slice((*C.long)(unsafe.Pointer(&out[0])), 5)
+		return []byte(fmt.Sprintf("acl=%d decrypt=%d unrestricted=%d trusted=%d flags=%d", values[0], values[1], values[2], values[3], values[4])), int(values[2]), nil
+	}
+	return out[:int(size)], 0, nil
+}
+
+func nativeRead(path, account string) ([]byte, error) {
+	data, _, err := nativeControl(5, path, account)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := base64.StdEncoding.DecodeString(string(data))
+	if err != nil || len(raw) != 32 {
+		return nil, errors.New("invalid scoped root")
+	}
+	return raw, nil
+}
+
+func nativeSave(path, account string, value byte) error {
+	raw := make([]byte, 32)
+	for i := range raw {
+		raw[i] = value
+	}
+	data := make([]byte, base64.StdEncoding.EncodedLen(len(raw)))
+	base64.StdEncoding.Encode(data, raw)
+	return saveNativeAt(path, account, data)
+}

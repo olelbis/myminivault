@@ -19,11 +19,53 @@ SR-1–SR-3 are merged in [PR #22](https://github.com/olelbis/myminivault/pull/2
 
 Validation on 2026-11-18 with Go 1.27.3 (macOS arm64): full race suite including all 35 CLI smoke tests, final focused migration/Keychain regressions, final internal race/coverage run (85.4%, 1,275/1,493 statements), `go vet`, Staticcheck v0.8.2, native macOS build, Linux non-CGO cross-build, Darwin non-CGO backend tests, gofmt, documentation links, and `git diff --check` passed. No live Keychain access occurred. Logs/profiles are under `/tmp/myminivault-sr-*`; see `docs/coverage.md`. Remote CI and Security Scanning passed for PR #22.
 
-Next: review the merged native backend and validate native Keychain ACL/prompt behavior in an explicitly isolated disposable Keychain under a dedicated macOS test account. No personal Keychain items may be accessed. Existing tests inject a store and compile the native backend; they do not establish live OS access behavior. The current backend uses the default Keychain search context, so prepare an explicit isolation harness before any live run. Keep per-token cryptographic format implementation as a separate design decision. Existing shared legacy roots remain shared until each migrated runtime is rotated.
+Native Keychain probe expanded on 2026-11-27 in
+`tools/keychain-isolated/`: pinned native-source hash, path/account/session and
+ownership guards, separate ad hoc signed ACL helper, two-Keychain isolation,
+locked/no-UI, concurrent writes, interrupted child, default ACL inspection,
+interactive deny/allow-once/retry, explicit-path compatibility commands, and
+scoped cleanup/recovery with timestamped result logs. See
+[procedure and limits](docs/keychain-isolated-validation.md).
+Production storage is unchanged; no live or personal Keychain access occurred.
+The dedicated `myminivault-test` account does not exist (`eDSRecordNotFound`).
+The user authorized proceeding with account setup/live work (`vai`). The account
+is still absent. Managed approval rejected even `sudo -n true` because privilege
+escalation bypasses managed session boundaries; no alternate elevation was tried.
+The user must create the standard account locally and open its graphical session.
+A source-only bundle is prepared to transfer only probe/backend sources; its
+SOURCE_COMMIT record supports preparation without copying Git/runtime metadata.
+Bundle: `/tmp/myminivault-keychain-source-yneiogwg.tar.gz` (13 files, SHA-256
+`ab1eeafba663d8cf3f092849cec2bbf45ff716a41f626f2fb071d6b63ab1d5e1`).
+Archive inventory and bundled source pin/commit resolution were checked. The
+current Codex process remains the personal user; execute from Codex/Terminal
+inside the dedicated account, not via an attempted privilege bypass.
+Account setup and its active graphical session are required before live work.
 
-Relevant files: `internal/keychain/save_darwin.go`, `internal/keychain/keychain.go`, `cmd/vault/token_key_cli.go`, `cmd/vault/token_key_identity_test.go`, `internal/token/key_atomic.go`, its failure tests, and `.github/workflows/release-packages.yml`. Preserve the review documents and implementation. Required checks after further code changes: focused regressions, full suite, race checks, `go vet`, internal coverage >=80%, gofmt, and `git diff --check`.
+Offline: Go 1.27.3, macOS arm64; both CGO binaries compile and their ad hoc
+signatures verify. All 21 offline Go tests and three Python safety tests pass;
+live entry points skip and the runner rejects the personal account. The final
+staged offline race suite, staged/repository vet, Python syntax, gofmt and diff
+checks passed. Evidence is under `/tmp/myminivault-keychain-rfy3wqsu`.
+Expected file-based Keychain API deprecation warnings remain visible.
+No new coverage measurement is claimed. Work is uncommitted on
+`keychain-isolation-preparation`; no commit, push, merge, or release is authorized.
 
-> Project: myminivault. Working directory: <absolute path to the myminivault checkout; resolve before starting>. Read AGENTS.md, HANDOFF.md, BACKLOG.md, and docs/token-security-review-2026-11-18.md; review the SR-1–SR-3 fixes and prepare isolated native Keychain validation. Never access personal Keychain items. Do not commit, push, merge, or release without authorization.
+Next action in this task: arrange the dedicated account/session with the user,
+prepare from project source in that account, review the generated patch/manifest,
+then run automatic and interactive phases and record actual outcomes, including
+cleanup failures. Never use personal Keychains, runtime vaults, or credentials.
+Native probe compilation does not validate the unmodified CLI/release identity;
+process-boundary kills do not establish power-loss durability. Keep per-token
+cryptographic design separate and preserve shared legacy roots.
+
+Relevant files: `tools/keychain-isolated/`, `docs/keychain-isolated-validation.md`,
+`internal/keychain/save_darwin.go`, `internal/keychain/keychain.go`, and
+`docs/token-security-review-2026-11-18.md`. Required checks: Python safety tests,
+CGO compilation, offline Go tests/race, repository/staged vet, gofmt and diff
+checks. If production behavior changes, also run full/focused/race tests and
+internal coverage >=80%.
+
+> Project: myminivault. Working directory: <absolute path to the myminivault checkout; resolve before starting>. Read AGENTS.md, HANDOFF.md, the immediate BACKLOG.md section and docs/keychain-isolated-validation.md. The expanded probe is verified offline; complete live automatic and prompt validation only after the dedicated myminivault-test account owns the active macOS graphical session. Prepare a fresh stage in that account, review its patch/manifest, and preserve actual result/cleanup logs. Never access personal Keychains or runtime vaults. Do not commit, push, merge, or release without authorization.
 
 ## Sources Of Truth
 
