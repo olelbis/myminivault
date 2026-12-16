@@ -51,7 +51,8 @@ The probe is preserved in local commit `9ccb0e2` after rebasing onto
 `origin/main` (`518370c`). Local `main` matches that remote commit. No live
 Keychain validation or release has occurred. The user authorized local review
 and a commit of the workflow alignment on `keychain-isolation-preparation` on
-2026-12-16. Push, merge and release remain unauthorized.
+2026-12-16. The user subsequently authorized pushing the branch and opening a
+PR to `main`, including local validation. Merge and release remain unauthorized.
 
 Go 1.27.5 workflow alignment completed locally on 2026-12-16: all seven
 CI/security/release Go selections match `go.mod`; current documentation and the
@@ -64,11 +65,17 @@ is 85.4% (1,275/1,493); see [coverage](docs/coverage.md) and
 `/tmp/myminivault-go1275-bot1pkjg`. Hosted Actions/CodeQL and installer uploads
 were not run. Diff review, the seven-version consistency check and actionlint
 passed again before the authorized local commit. The alignment and its current
-documentation are recorded in this commit; no push or release occurred.
+documentation are recorded in local commit `0ead991`. Push and PR creation
+were subsequently authorized; no merge or release is authorized.
 
-Next: review the committed workflow/toolchain alignment and decide whether to
-authorize branch publication and a PR. Do not push or create a release without
-explicit authorization. Relevant files:
+Publication handoff: the user authorized push and PR creation for
+`keychain-isolation-preparation` targeting `main`. The PR covers the isolated
+Keychain probe and Go 1.27.5 alignment. The user follows hosted CI and reviews
+the PR; remote check results are not implied by the local checks below.
+
+Next: review the PR and hosted CI/security results. Leave merge and release to
+the user; do not delete branches before a confirmed merge, explicit cleanup
+authorization and finished CodeQL uploads. Relevant files:
 `.github/workflows/{ci,security,release-packages}.yml`, `go.mod`,
 `docs/development.md`, `docs/static-analysis.md`, and `docs/coverage.md`.
 The local checks above have passed; no further code checks are needed unless
@@ -89,7 +96,7 @@ CGO compilation, offline Go tests/race, repository/staged vet, gofmt and diff
 checks. If production behavior changes, also run full/focused/race tests and
 internal coverage >=80%.
 
-> Project: myminivault. Working directory: <absolute path to the myminivault checkout; resolve before starting>. Read AGENTS.md and HANDOFF.md; review the locally committed Go 1.27.5 workflow alignment and validation, then propose whether to publish the branch and open a PR. Do not push, merge, or release without authorization. Keep live Keychain validation confined to a dedicated test account.
+> Project: myminivault. Working directory: <absolute path to the myminivault checkout; resolve before starting>. Read AGENTS.md and HANDOFF.md; review the keychain-isolation-preparation PR to main and its hosted CI/security results, using the recorded local verification as context. Do not merge, release, or clean up branches without explicit authorization. Keep live Keychain validation confined to a dedicated test account.
 
 ## Sources Of Truth
 
