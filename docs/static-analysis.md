@@ -19,6 +19,24 @@ The normal CI and security workflows currently run:
 
 These checks must stay green before changes are merged.
 
+## Go 1.27.5 Workflow Alignment
+
+On 2026-12-16, all seven Go selections in CI, security scanning and release
+packaging were aligned with `toolchain go1.27.5` in `go.mod`; the module minimum
+remains Go 1.27.0. GitHub Pages does not build Go code.
+
+The pinned [setup-go input](https://github.com/actions/setup-go/blob/d8cbb8045d7f43706b9177cceb36c1f91a6644d5/action.yml)
+is `go-version`; the pinned [govulncheck input](https://github.com/golang/govulncheck-action/blob/032d45514ae346b1db93c04b0c90b841c370344f/action.yml)
+is `go-version-input`. Both are set to `1.27.5`. Local validation uses Staticcheck
+v0.8.2 built with Go 1.27.5, matching CI, and actionlint v1.7.12.
+
+The pinned [CodeQL action defaults](https://github.com/github/codeql-action/blob/1bd86f2fdb4b86187fa4059f16f31a3202acc9ea/src/defaults.json)
+select CLI/bundle 2.27.5. The published [CodeQL support table](https://codeql.github.com/docs/codeql-overview/supported-languages-and-frameworks/)
+lists Go 1.27. This is a configuration/support review, not a local CodeQL analysis
+or a successful hosted Actions run. Hosted Linux/macOS jobs, CodeQL uploads,
+and installer/attestation steps were not executed in this local validation.
+No workflow was dispatched and no release was prepared.
+
 ## Local Gosec Triage
 
 `gosec` is useful for security review, but it is not a CI gate yet because it

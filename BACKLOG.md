@@ -9,7 +9,7 @@ This file is the project handoff note. Use it to resume work from a fresh chat o
 - Remote: `origin` -> `https://github.com/olelbis/myminivault.git`
 - Current baseline release: `v0.14.0`
 - Grouped maintenance release: prepared on 2026-10-20 with Go `1.27.2`, including guided `restore`, file hardening, and non-mutating diagnostics. See `CHANGELOG.md` for release notes. Published package results must be checked from the release workflow.
-- Current module requirement: Go `1.27.0`, preferred toolchain `go1.27.3`; workflows and development documentation select Go `1.27.3`.
+- Current module requirement: Go `1.27.0`, preferred toolchain `go1.27.5`; workflows and development documentation select Go `1.27.5`.
 - Staging/scratch area for validation: `/tmp/myminivault-*`
 - Main CLI package: `cmd/vault`
 - Runtime vault files are stored under `~/.myminivault/` by default and ignored by Git.
@@ -76,6 +76,7 @@ The critical follow-up reproduced all five original cases against `4ad5efb`, inc
    - The 2026-11-18 [review](docs/token-security-review-2026-11-18.md) found root material in Keychain subprocess arguments (SR-1/P1), colliding relative-runtime Keychain accounts (SR-2/P2, reproduced), and missing durable atomic file-root persistence (SR-3/P2, source finding).
    - Merged in PR #22 (`190c422`, 2026-11-18): in-memory native macOS writes, canonical accounts with read-compatible legacy lookup and authenticated copy/verification, and atomic durable file-root writes. CI/security checks passed and the authorized local/remote branch cleanup is complete. No release is prepared.
    - Local full race suite (35 CLI smoke scenarios), focused regressions, vet, Staticcheck and platform builds passed on 2026-11-18; final internal coverage is 85.4%. Remote CI and Security Scanning also passed.
+   - Expanded probe on 2026-11-27: [procedure](docs/keychain-isolated-validation.md) and `tools/keychain-isolated/` implement two-Keychain isolation, locked/no-UI, concurrency, process interruption, ACL helper, manual prompts and cleanup. Offline CGO/Go/Python checks pass; no live access occurred. The dedicated `myminivault-test` account is absent, so live validation awaits its setup and active graphical session. Production storage is unchanged.
    - Review the merged backend and prepare live ACL/prompt validation using an explicitly isolated disposable Keychain and dedicated test account; never use personal items. Keep legacy shared accounts until every dependent runtime has migrated; rotate each migrated runtime to separate inherited root material.
    - Then continue lifecycle review, isolated OS validation, and the per-token design below.
    - Review failure/retry behavior, original reproductions, scope unions, pending-write retention, and restore/recovery/rotation before release.
